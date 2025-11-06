@@ -1,0 +1,170 @@
+# Tengine 智能流量清洗与边缘防护模块
+
+## 概述
+该模块为 Tengine 提供智能流量清洗与边缘防护功能，通过实时检测 IP 访问频率、请求特征等识别 DDoS 攻击及恶意爬虫，支持分级拦截、集群协同防护与动态规则配置。
+
+## 功能特性
+- **DDoS 攻击检测**：基于 IP 访问频率的异常检测
+- **恶意爬虫识别**：通过 User-Agent 特征检测爬虫行为
+- **分级拦截**：支持动态评分与多级防护策略
+- **白名单/黑名单**：灵活的 IP 访问控制
+- **共享内存存储**：高效的请求统计与状态管理
+- **日志审计**：详细的防护事件记录
+- **集群支持**：可扩展的集群协同防护
+
+## 编译安装
+
+### 静态编译
+```bash
+# 下载并解压 Tengine 源码
+tar -zxvf tengine-x.x.x.tar.gz
+cd tengine-x.x.x
+
+# 配置并编译
+./configure --add-module=src/http/modules/ngx_http_smart_defense_module
+make
+make install
+```
+
+### 动态编译
+```bash
+# 配置并编译动态模块
+./configure --add-dynamic-module=src/http/modules/ngx_http_smart_defense_module
+make modules
+
+# 将编译好的模块复制到 Tengine 模块目录
+cp objs/ngx_http_smart_defense_module.so /usr/local/nginx/modules/
+```
+
+## 配置示例
+
+```nginx
+# 定义共享内存区域
+smart_defense_zone $binary_remote_addr zone=defense:10m;
+
+# 全局配置
+smart_defense_enable on;
+smart_defense_crawler_detect on;
+smart_defense_ddos_detect on;
+smart_defense_status_code 403;
+smart_defense_log_level warn;
+
+# 白名单配置
+smart_defense_whitelist "192.168.1.0/24 10.0.0.1";
+
+# 黑名单配置
+smart_defense_blacklist "1.2.3.4";
+
+server {
+    listen 80;
+    server_name localhost;
+
+    location / {
+        smart_defense_enable on;
+        root html;
+        index index.html;
+    }
+}
+```
+
+## 配置指令
+
+### `smart_defense_zone`
+- **语法**：`smart_defense_zone <key> zone=<name>:<size>`
+- **默认**：无
+- **上下文**：`http`
+- **说明**：定义用于存储防护统计信息的共享内存区域
+
+### `smart_defense_enable`
+- **语法**：`smart_defense_enable on|off`
+- **默认**：`off`
+- **上下文**：`http`, `server`, `location`
+- **说明**：启用或禁用智能防护模块
+
+### `smart_defense_crawler_detect`
+- **语法**：`smart_defense_crawler_detect on|off`
+- **默认**：`on`
+- **上下文**：`http`, `server`, `location`
+- **说明**：启用或禁用恶意爬虫检测
+
+### `smart_defense_ddos_detect`
+- **语法**：`smart_defense_ddos_detect on|off`
+- **默认**：`on`
+- **上下文**：`http`, `server`, `location`
+- **说明**：启用或禁用 DDoS 攻击检测
+
+### `smart_defense_status_code`
+- **语法**：`smart_defense_status_code <code>`
+- **默认**：`403`
+- **上下文**：`http`, `server`, `location`
+- **说明**：设置被拦截请求返回的 HTTP 状态码
+
+### `smart_defense_log_level`
+- **语法**：`smart_defense_log_level debug|info|notice|warn|error|crit|alert|emerg`
+- **默认**：`warn`
+- **上下文**：`http`, `server`, `location`
+- **说明**：设置防护事件的日志级别
+
+### `smart_defense_whitelist`
+- **语法**：`smart_defense_whitelist <ip_list>`
+- **默认**：无
+- **上下文**：`http`, `server`, `location`
+- **说明**：设置白名单 IP 地址或 CIDR 范围
+
+### `smart_defense_blacklist`
+- **语法**：`smart_defense_blacklist <ip_list>`
+- **默认**：无
+- **上下文**：`http`, `server`, `location`
+- **说明**：设置黑名单 IP 地址或 CIDR 范围
+
+## 日志格式
+
+防护事件将记录在 Tengine 的 error log 中，格式如下：
+```
+[warn] 12345#0: *6789 [smart_defense] IP 1.2.3.4 blocked due to DDoS attack (score: 150), client: 1.2.3.4, server: localhost, request: "GET / HTTP/1.1", host: "localhost"
+```
+
+## 性能优化
+
+1. **共享内存大小**：根据预期的并发 IP 数量调整 `smart_defense_zone` 的大小
+2. **检测阈值**：根据业务需求调整代码中的攻击检测阈值
+3. **日志级别**：在高流量场景下，建议将日志级别设置为 `error` 或更高级别
+
+## 集群协同防护
+
+该模块支持通过外部存储（如 Redis）实现集群协同防护。您可以：
+1. 扩展模块，将 IP 统计信息存储在 Redis 中
+2. 实现中心规则管理服务器，动态同步防护规则
+3. 使用 Tengine 的 `lua_redis` 模块实现实时规则更新
+
+## 动态规则配置
+
+可以通过 Tengine 的 API 或 Lua 脚本实现动态规则配置：
+
+```lua
+-- 使用 Lua 动态添加黑名单
+local redis = require "resty.redis"
+local red = redis:new()
+red:connect("127.0.0.1", 6379)
+red:sadd("blacklist", "1.2.3.4")
+```
+
+## 可视化面板
+
+可以使用 ELK Stack、Grafana 等工具对防护日志进行可视化分析：
+1. 使用 Filebeat 收集 Tengine 日志
+2. 使用 Logstash 解析日志
+3. 使用 Elasticsearch 存储日志
+4. 使用 Grafana 创建实时监控面板
+
+## 版本历史
+
+- v1.0.0: 初始版本，支持 DDoS 检测、爬虫识别、白名单/黑名单
+
+## 贡献
+
+欢迎提交问题和拉取请求！
+
+## 许可证
+
+该模块遵循 Tengine 的许可证。
